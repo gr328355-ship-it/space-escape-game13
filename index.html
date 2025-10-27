@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Exoplanet Landing — Cinematic</title>
+<style>
+  :root {
+    --retro-green:#00ff66;
+    --panel-bg: rgba(3,10,12,0.8);
+    --ink:#c5ffd8;
+  }
+  html,body{height:100%;margin:0;background:#000;color:var(--ink);font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono","Courier New",monospace;}
+  canvas{display:block;width:100%;height:100vh;outline:none;background:#01030a;}
+  /* UI */
+  #status{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:50;color:var(--retro-green)}
+  #ui{position:fixed;left:16px;top:16px;z-index:50;display:flex;flex-direction:column;gap:10px}
+  .btn{background:transparent;color:var(--retro-green);border:1px solid var(--retro-green);padding:8px 12px;border-radius:8px;cursor:pointer}
+  .btn:hover{background:var(--retro-green);color:#00190a}
+  #infoPanel{position:fixed;right:16px;top:16px;width:340px;z-index:50;background:var(--panel-bg);border:2px solid var(--retro-green);border-radius:10px;padding:12px;display:none}
+  #arrivalButtons{position:fixed;left:50%;transform:translateX(-50%);bottom:88px;z-index:50;display:none;gap:10px}
+  #hud{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:50;display:flex;gap:18px;align-items:center;background:var(--panel-bg);padding:8px 14px;border-radius:10px;border:2px solid var(--retro-green)}
+  .bar{width:170px;height:14px;background:#062; border:1px solid var(--retro-green);position:relative;border-radius:6px;overflow:hidden}
+  .fill{height:100%;background:var(--retro-green);width:100%}
+  #help{position:fixed;left:16px;bottom:16px;font-size:12px;color:#77ffb0}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="status">Choose a planet to explore</div>
+
+<div id="ui">
+  <button class="btn" onclick="startSelectionMode()">☄️ Select Planet</button>
+  <button class="btn" onclick="toggleInfoPanel()">ℹ️ Details</button>
+</div>
+
+<div id="infoPanel">
+  <h3 id="infoTitle" style="margin:.25rem 0 .5rem 0;color:var(--retro-green)">Game Info</h3>
+  <div id="infoContent" style="font-size:14px;color:#b8ffd0">
+    <p>Welcome, pilot. Select a planet to initiate jump.</p>
+    <p><strong>Data:</strong> Planetary, Orbital, Stellar, Radiation.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+    <button class="btn" onclick="showPlanetProps()">Planetary</button>
+    <button class="btn" onclick="showOrbitalProps()">Orbital</button>
+    <button class="btn" onclick="showStellarProps()">Stellar</button>
+    <button class="btn" onclick="showRadiationProps()">Radiation</button>
+  </div>
+</div>
+
+<div id="arrivalButtons">
+  <button class="btn" onclick="showPlanetProps()">Planetary Props</button>
+  <button class="btn" onclick="showStellarProps()">Scan Star</button>
+  <button class="btn" onclick="showRadiationProps()">Helmet Detail</button>
+</div>
+
+<div id="hud">
+  <div>Health <span id="healthValue">100%</span></div>
+  <div class="bar"><div id="healthBar" class="fill"></div></div>
+  <div>Hunger <span id="hungerValue">80%</span></div>
+  <div class="bar"><div id="hungerBar" class="fill" style="width:80%"></div></div>
+</div>
+
+<div id="help">Tip: open Details to view stats. After selecting a planet, travel animates, then you land on a stable, detailed surface.</div>
+
+<script>
+/* ------------------------------------------------------------------
+   DATA
+------------------------------------------------------------------- */
+const planets = {
+  "W7-21": {
+    name:"W7-21",
+    seed: 721,
+    skyTint: [8,18,40],         // navy
+    surfaceTint: [140,150,165], // silvery basalt
+    planetaryProps:`Radius: 10,551,690.55 m<br/>Mass: 2.568 × 10^25 kg (4.3 M⊕)<br/>Gravity: 15.38 m/s²`,
+    orbitalProps:`Orbit Period: 17.8 days<br/>Orbit Radius: 0.0842 AU`,
+    stellarProps:`Star Class: M3<br/>Luminosity: 1.76 × 10^25 W<br/>Temp: 3500 K`,
+    radiation:`Stellar flux at surface: 8500 W/m²<br/>Surface Temp: ~??? K`
+  },
+  "X9-Zenith": {
+    name:"X9-Zenith",
+    seed: 909,
+    skyTint: [5,14,32],
+    surfaceTint: [120,135,150],
+    planetaryProps:`Radius: 7,500,000 m<br/>Mass: 1.8 × 10^25 kg<br/>Gravity: 9.8 m/s²`,
+    orbitalProps:`Orbit Period: 120 days<br/>Orbit Radius: 0.3 AU`,
+    stellarProps:`Star Class: K2<br/>Temp: 4700 K`,
+    radiation:`Radiation: 4300 W/m²`
+  },
+  "Orion-5": {
+    name:"Orion-5",
+    seed: 405,
+    skyTint: [6,16,35],
+    surfaceTint: [150,142,160],
+    planetaryProps:`Radius: 12,000,000 m<br/>Mass: 3.0 × 10^25 kg<br/>Gravity: 18.2 m/s²`,
+    orbitalProps:`Orbit Period: 45 days<br/>Orbit Radius: 0.14 AU`,
+    stellarProps:`Star Class: M1<br/>Temp: 3600 K`,
+    radiation:`Radiation: 6200 W/m²`
+  }
+};
+let selectedPlanet=null;
+
+/* ------------------------------------------------------------------
+   CANVAS + DPR
+------------------------------------------------------------------- */
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let DPR = window.devicePixelRatio || 1;
+function resize(){
+  DPR = window.devicePixelRatio || 1;
+  canvas.width  = Math.floor(innerWidth  * DPR);
+  canvas.height = Math.floor(innerHeight * DPR);
+  canvas.style.width  = innerWidth + 'px';
+  canvas.style.height = innerHeight + 'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  initStars();
+  landingCache=null; // regenerate on resize
+}
+addEventListener('resize', resize);
+
+/* ------------------------------------------------------------------
+   UTILS — Seeded RNG + Noise (for stable terrain)
+------------------------------------------------------------------- */
+function xorshift(seed){ // returns PRNG function
+  let x = seed|0 || 123456789;
+  return function(){
+    x ^= x<<13; x ^= x>>>17; x ^= x<<5;
+    return (x>>>0) / 4294967296;
+  }
+}
+function lerp(a,b,t){return a+(b-a)*t;}
+function smoothstep(a,b,t){t=Math.max(0,Math.min(1,(t-a)/(b-a)));return t*t*(3-2*t);}
+function perlin1D(makeRand){
+  const grad=[];
+  for(let i=0;i<1024;i++) grad[i]=makeRand()*2-1;
+  return function(x){
+    const xi=Math.floor(x), xf=x-xi;
+    const g0=grad[(xi   )&1023], g1=grad[(xi+1)&1023];
+    const d0=xf, d1=xf-1;
+    const u=xf*xf*(3-2*xf);
+    return lerp(g0*d0, g1*d1, u);
+  }
+}
+
+/* ------------------------------------------------------------------
+   STARS + PARALLAX BACKGROUND
+------------------------------------------------------------------- */
+const starLayers=[
+  {count:130, speed:0.05, size:[0.8,1.6], stars:[]},
+  {count:110, speed:0.10, size:[1.0,2.0], stars:[]},
+  {count:80,  speed:0.18, size:[1.2,2.6], stars:[]}
+];
+function initStars(){
+  for(const L of starLayers){
+    L.stars=[];
+    for(let i=0;i<L.count;i++){
+      L.stars.push({
+        x: Math.random()*canvas.width/DPR,
+        y: Math.random()*canvas.height/DPR,
+        s: lerp(L.size[0], L.size[1], Math.random()),
+        p: Math.random()*Math.PI*2
+      });
+    }
+  }
+}
+function drawStars(mult, tint=[8,18,40]){
+  // sky gradient
+  const w=canvas.width/DPR, h=canvas.height/DPR;
+  const g = ctx.createLinearGradient(0,0,0,h);
+  g.addColorStop(0, `rgb(${tint[0]},${tint[1]},${tint[2]})`);
+  g.addColorStop(0.55, `rgb(${tint[0]*0.7|0},${tint[1]*0.7|0},${tint[2]*0.9|0})`);
+  g.addColorStop(1, '#02050d');
+  ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+
+  // spiral galaxy
+  const cx=w*0.25, cy=h*0.3;
+  for(let i=0;i<115;i++){
+    const a=i*0.23 + (t*0.00008);
+    const r=2 + i*1.6;
+    const x=cx+Math.cos(a)*r, y=cy+Math.sin(a)*r;
+    const al=0.32 - i*0.0024; if(al<=0) break;
+    ctx.fillStyle = `rgba(170,150,255,${al})`;
+    ctx.fillRect(Math.round(x),Math.round(y),1.5,1.5);
+  }
+
+  // parallax stars
+  for(const L of starLayers){
+    for(const s of L.stars){
+      s.y += L.speed*mult;
+      if(s.y>h+2){ s.y=-2; s.x=Math.random()*w; }
+      const tw = 0.5 + 0.5*Math.sin(t*0.002 + s.p);
+      ctx.globalAlpha = 0.6 + 0.4*tw;
+      ctx.fillStyle='#fff';
+      ctx.fillRect(Math.round(s.x), Math.round(s.y), s.s, s.s);
+    }
+  }
+  ctx.globalAlpha=1;
+
+  // background planets
+  drawBandPlanet(w*0.82 + Math.sin(t*0.0002)*6, h*0.38, 80, ['#1e4ea8','#2e6fd1','#193564'], 18);  // blue
+  drawBandPlanet(w*0.56 + Math.cos(t*0.00027)*5, h*0.22, 42, ['#9a4422','#d78341','#7a2f18'], 10); // orange
+}
+function drawBandPlanet(cx,cy,R,colors,bands){
+  // limb glow
+  for(let r=R+40;r>R;r-=6){
+    ctx.fillStyle=`rgba(255,255,255,${0.02})`;
+    ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fill();
+  }
+  // subtle gradient sphere
+  const grd = ctx.createRadialGradient(cx-R*0.35, cy-R*0.35, R*0.2, cx, cy, R);
+  grd.addColorStop(0, colors[1]); grd.addColorStop(1, colors[2]);
+  ctx.fillStyle=grd; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
+  // bands
+  ctx.save(); ctx.beginPath(); ctx.arc(cx,cy,R-1,0,Math.PI*2); ctx.clip();
+  for(let i=0;i<bands;i++){
+    const y = cy + (i/bands*2-1)*(R*0.85);
+    const h = Math.max(1.5, R*0.06*(1-Math.abs((i/bands*2-1))));
+    ctx.fillStyle = i%2? colors[0] : colors[1];
+    ctx.globalAlpha = 0.35 + 0.25*Math.cos(i*1.2);
+    ctx.fillRect(cx-R, y-h/2, R*2, h);
+  }
+  ctx.restore(); ctx.globalAlpha=1;
+}
+
+/* ------------------------------------------------------------------
+   SHIP (shown during travel only)
+------------------------------------------------------------------- */
+function drawShip(){
+  const w=canvas.width/DPR, h=canvas.height/DPR, cx=w/2, cy=h/2;
+  ctx.save();
+  ctx.translate(cx,cy);
+  ctx.rotate(Math.sin(t*0.015)*0.03);
+  // glow
+  ctx.fillStyle='rgba(0,255,120,0.06)';
+  ctx.beginPath(); ctx.ellipse(0,32,78,26,0,0,Math.PI*2); ctx.fill();
+  // body
+  ctx.fillStyle='#00ff88';
+  ctx.beginPath(); ctx.moveTo(0,-26); ctx.lineTo(-16,16); ctx.lineTo(16,16); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#022'; ctx.fillRect(-8,-8,16,12);
+  ctx.fillStyle='#00ff88'; ctx.fillRect(-28,6,20,8); ctx.fillRect(8,6,20,8);
+  ctx.restore();
+}
+
+/* ------------------------------------------------------------------
+   LANDING SCENE — Detailed, stable terrain
+------------------------------------------------------------------- */
+let landingCache=null; // regenerated on arrival/resizes
+function generateLanding(seed, surfaceTint){
+  const rng = xorshift(seed);
+  const per = perlin1D(rng);
+
+  const w=canvas.width/DPR, h=canvas.height/DPR;
+  const groundTop = Math.floor(h*0.72);
+
+  // base height ripples using noise (low amplitude; looks like rolling plain)
+  const height = new Float32Array(w);
+  for(let x=0;x<w;x++){
+    const n = per(x*0.01)*0.6 + per(x*0.03)*0.3;
+    height[x] = groundTop + 6 + n*6;
+  }
+
+  // crater seeds
+  const craters=[];
+  const minGap = 52;
+  let x=30;
+  while(x < w-30){
+    const r = 16 + rng()*22;   // radius
+    const cx=x + 10 + rng()*10;
+    const cy= groundTop + 6 + rng()*10;
+    craters.push({cx,cy,r});
+    x += minGap + rng()*40;
+  }
+
+  // scattered rocks
+  const rocks=[];
+  for(let i=0;i<Math.floor(w/28);i++){
+    rocks.push({
+      x: 10+rng()*(w-20),
+      y: groundTop - 2 + rng()*8,
+      w: 4 + rng()*10,
+      h: 3 + rng()*6
+    });
+  }
+
+  // color helpers
+  const base = surfaceTint;                 // mid tone
+  const shade = [base[0]-45, base[1]-45, base[2]-45];  // shadow
+  const light = [base[0]+28, base[1]+28, base[2]+28];  // highlight
+
+  return {groundTop,height,craters,rocks,base,shade,light};
+}
+
+function drawLanding(cache, tint=[8,18,40]){
+  const w=canvas.width/DPR, h=canvas.height/DPR;
+  const {groundTop,height,craters,rocks,base,shade,light} = cache;
+
+  // 1) Sky & background (parallax planets & stars)
+  drawStars(0.35, tint);
+
+  // 2) Horizon haze / light scatter
+  const haze = ctx.createLinearGradient(0, groundTop-60, 0, groundTop+100);
+  haze.addColorStop(0, 'rgba(200,220,255,0.20)');
+  haze.addColorStop(1, 'rgba(10,12,18,1)');
+  ctx.fillStyle=haze; ctx.fillRect(0, groundTop-60, w, 160);
+
+  // 3) Ground banded shading with subtle curvature
+  const curve=0.018;
+  for(let y=0;y<h-groundTop;y++){
+    const p = y/(h-groundTop);
+    const r = Math.floor(base[0]-20 + p*40);
+    const g = Math.floor(base[1]-22 + p*32);
+    const b = Math.floor(base[2]-18 + p*26);
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    const off = Math.sin(y*(Math.PI/(h-groundTop))) * w * curve;
+    ctx.fillRect(off, groundTop+y, w - 2*off, 1);
+  }
+
+  // 4) Sun bloom low in sky (warm reflection)
+  const sunX = w*0.52, sunY = groundTop + 36;
+  for(let r=140;r>0;r-=10){ ctx.fillStyle='rgba(255,210,160,0.02)'; ctx.beginPath(); ctx.arc(sunX,sunY,r,0,Math.PI*2); ctx.fill(); }
+
+  // 5) Craters (rim highlight + floor shadow + cast shadow)
+  for(const c of craters){
+    // floor (dark)
+    const grdFloor = ctx.createRadialGradient(c.cx,c.cy,c.r*0.1,c.cx,c.cy,c.r);
+    grdFloor.addColorStop(0, `rgb(${shade[0]},${shade[1]},${shade[2]})`);
+    grdFloor.addColorStop(1, `rgb(${base[0]-15},${base[1]-15},${base[2]-15})`);
+    ctx.fillStyle=grdFloor; ctx.beginPath(); ctx.ellipse(c.cx,c.cy,c.r*1.15,c.r*0.48,0,0,Math.PI*2); ctx.fill();
+
+    // rim highlight (toward the light from right)
+    ctx.strokeStyle=`rgba(${light[0]},${light[1]},${light[2]},0.55)`; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.ellipse(c.cx-3,c.cy-2,c.r*1.08,c.r*0.42,0,Math.PI*0.1,Math.PI*0.95); ctx.stroke();
+
+    // cast shadow left
+    ctx.fillStyle='rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(c.cx-8,c.cy+4,c.r*1.0,c.r*0.22,0,0,Math.PI*2); ctx.fill();
+  }
+
+  // 6) Surface micro-details: scanline texture + pebbles
+  ctx.globalAlpha=0.15;
+  for(let i=groundTop;i<h;i+=2){ ctx.fillStyle='rgba(255,255,255,0.05)'; ctx.fillRect(0,i,w,1); }
+  ctx.globalAlpha=1;
+
+  for(const r of rocks){
+    // shadow
+    ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.fillRect(Math.round(r.x+2), Math.round(r.y+2), Math.round(r.w), Math.round(r.h));
+    // rock body
+    ctx.fillStyle=`rgb(${base[0]-25},${base[1]-25},${base[2]-25})`; ctx.fillRect(Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h));
+    // highlight
+    ctx.fillStyle=`rgba(${light[0]},${light[1]},${light[2]},0.6)`; ctx.fillRect(Math.round(r.x), Math.round(r.y), Math.max(1,Math.round(r.w*0.35)), 1);
+  }
+
+  // 7) Foreground vignette for cinematic depth
+  const v = ctx.createLinearGradient(0,h-140,0,h);
+  v.addColorStop(0,'rgba(0,0,0,0)');
+  v.addColorStop(1,'rgba(0,0,0,0.35)');
+  ctx.fillStyle=v; ctx.fillRect(0,h-140,w,140);
+
+  // HUD reflection panel hint (top-right)
+  ctx.fillStyle='rgba(0,0,0,0.12)'; ctx.fillRect(w-220,10,210,110);
+}
+
+/* ------------------------------------------------------------------
+   UI + STATE
+------------------------------------------------------------------- */
+const statusEl=document.getElementById('status');
+const infoPanel=document.getElementById('infoPanel');
+const arrivalButtons=document.getElementById('arrivalButtons');
+
+function toggleInfoPanel(){
+  infoPanel.style.display = (infoPanel.style.display==='none'||infoPanel.style.display==='')?'block':'none';
+}
+function startSelectionMode(){
+  const choice = prompt("Choose a planet by name:\n1. W7-21\n2. X9-Zenith\n3. Orion-5\n\nType the name exactly (e.g. W7-21).");
+  if(!choice) return;
+  if(!planets[choice]){ alert("Unknown planet. Try: W7-21, X9-Zenith, Orion-5"); return; }
+  selectedPlanet = planets[choice];
+  beginTravel();
+}
+function beginTravel(){
+  mode="travel"; t=0; travelStart=performance.now(); travelDuration=9500;
+  statusEl.textContent = `Flight to ${selectedPlanet.name} — engaging drive`;
+  arrivalButtons.style.display='none';
+}
+
+/* info buttons */
+function showPlanetProps(){showInfo('Planetary Properties', selectedPlanet?.planetaryProps);}
+function showOrbitalProps(){showInfo('Orbital Properties',   selectedPlanet?.orbitalProps);}
+function showStellarProps(){showInfo('Stellar Properties',   selectedPlanet?.stellarProps);}
+function showRadiationProps(){showInfo('Radiation',          selectedPlanet?.radiation);}
+function showInfo(title, html){
+  infoPanel.style.display='block';
+  document.getElementById('infoTitle').innerText = `${selectedPlanet?selectedPlanet.name:'Planet'} — ${title}`;
+  document.getElementById('infoContent').innerHTML = html || '<p>No planet chosen yet.</p>';
+}
+
+/* ------------------------------------------------------------------
+   LOOP
+------------------------------------------------------------------- */
+let mode="idle", t=0, last=performance.now(), travelStart=0, travelDuration=9000;
+function frame(now){
+  const dt=now-last; last=now; t+=dt;
+
+  if(mode==='idle'){
+    drawStars(0.7);
+    drawShip();
+  } else if(mode==='travel'){
+    drawStars(2.2);
+    drawShip();
+    const elapsed=now-travelStart, pct=Math.min(1, elapsed/travelDuration);
+    statusEl.textContent=`Travelling to ${selectedPlanet.name} — ${Math.floor(pct*100)}%`;
+    if(elapsed>=travelDuration){
+      mode='landed';
+      statusEl.textContent=`Arrived at ${selectedPlanet.name}`;
+      arrivalButtons.style.display='flex';
+      // build stable landing cache using planet seed & tints
+      landingCache = generateLanding(selectedPlanet.seed, selectedPlanet.surfaceTint);
+    }
+  } else if(mode==='landed'){
+    const tint = selectedPlanet ? selectedPlanet.skyTint : [8,18,40];
+    drawLanding(landingCache, tint);
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ------------------------------------------------------------------
+   HUD SIM
+------------------------------------------------------------------- */
+let health=100, hunger=80;
+setInterval(()=>{
+  hunger=Math.max(0,hunger-0.03);
+  if(hunger<20) health=Math.max(0,health-0.02);
+  document.getElementById('healthBar').style.width=health+'%';
+  document.getElementById('hungerBar').style.width=hunger+'%';
+  document.getElementById('healthValue').textContent=Math.round(health)+'%';
+  document.getElementById('hungerValue').textContent=Math.round(hunger)+'%';
+},150);
+
+/* ------------------------------------------------------------------
+   BOOT
+------------------------------------------------------------------- */
+function boot(){
+  resize();
+  infoPanel.style.display='none';
+  arrivalButtons.style.display='none';
+  requestAnimationFrame(ts=>{last=ts; requestAnimationFrame(frame);});
+}
+boot();
+</script>
+</body>
+</html>
